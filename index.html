@@ -498,7 +498,7 @@ const TOP_CONTR = officesOf('contracting_office').find((o) => o.office_code);
 const codesOf = (t) => D.codes.filter((c) => c.code_type === t).sort((a, b) => +a.rank_in_program - +b.rank_in_program);
 
 /* ---------- page state ---------- */
-const S = { hover: null, fy: 2027, walkFy: null, spec: false, fav: false, ask: false, sent: false, pageState: 'normal', idx: { q: '', service: '', pae: '', linked: true, all: false } };
+const S = { hover: null, fy: 2027, walkFy: null, spec: false, fav: false, ask: false, sent: false, pageState: 'normal', idx: { q: '', service: '', pae: '', linked: true, all: false }, paes: { q: '', service: '' } };
 const noLinks = () => S.pageState === 'nolinks' || !isT(P.has_contract_link);
 const TABS = [['overview', 'Overview'], ['budget', 'Budget'], ['contracts', 'Contracts'], ['supply-chain', 'Supply chain'], ['offices', 'Offices and codes'], ['connections', 'Connections'], ['spec', 'Spec']];
 function route() {
@@ -551,7 +551,7 @@ function programHeader() {
   const own = D.dod_numbers.find((d) => isT(d.is_own_number));
   const prime = noLinks() ? '' : ` · Prime: <b>${esc(nice(PRIME.company_name))}${PRIME.ticker ? ` (${esc(PRIME.ticker)})` : ''}</b>`;
   const pae = ORG.portfolio;
-  return `<a class="back" href="#index"><i data-lucide="arrow-left"></i>Programs of record</a>
+  return `<a class="back" href="#index"><i data-lucide="arrow-left"></i>Programs</a>
 ${specNote([
     ['Name and full name', 'dmn_program_v2.program_acronyms, dmn_program_reference.official_full_name'],
     ['Phase pill', 'dmn_program_reference.acquisition_phase (source: acquisition_phase_source_title)'],
@@ -578,14 +578,14 @@ ${specNote([
 </div>
 </div>`;
 }
-function indexHeader() {
+function indexHeader(active) {
   return `${specNote([
-    ['Route', '/main/programs/record. The Programs page gets a switch between Budget lines (today\'s page) and Programs of record.'],
+    ['Route', '/main/programs/record (Programs) and /main/programs/portfolio (PAEs). The Programs page gets a switch: Budget lines (today\'s page), Programs, PAEs.'],
     ['Rows', 'dmn_program_v2, one row per program of record'],
   ], 'HEADER')}
 <div class="ph-row"><div class="ph-title"><div class="ph-title-line"><h1>Programs</h1></div>
 </div>
-<div class="ph-actions"><div class="seg" role="group" aria-label="Programs view"><a href="#" title="Today's Programs page, one row per budget line">Budget lines</a><a href="#index" aria-current="page">Programs of record</a></div>
+<div class="ph-actions"><div class="seg" role="group" aria-label="Programs view"><a href="#" title="Today's Programs page, one row per budget line">Budget lines</a><a href="#index"${active === 'paes' ? '' : ' aria-current="page"'}>Programs</a><a href="#paes"${active === 'paes' ? ' aria-current="page"' : ''}>PAEs</a></div>
 <button type="button" class="btn btn-secondary spec-toggle" data-act="spec" aria-pressed="${S.spec}"><i data-lucide="file-code"></i>Spec</button></div></div>`;
 }
 
@@ -1140,7 +1140,7 @@ function squarify(items, W, H) {
 }
 
 function paeHeader() {
-  return `<a class="back" href="#index"><i data-lucide="arrow-left"></i>Programs of record</a>
+  return `<a class="back" href="#paes"><i data-lucide="arrow-left"></i>PAEs</a>
 ${specNote([
     ['Route', '/main/programs/portfolio/{portfolio slug}; reached from the PAE chip on a program page, the PAE box on Connections, and the PAE filter on the programs index'],
     ['Name, service', 'rel_program_org where org_role = portfolio: org_name, service_name; key portfolio_org_hg_id (provisional until the organization registry lands, HSP-2606)'],
@@ -1346,6 +1346,55 @@ function paeMap() {
   });
 }
 
+/* ---------- PAEs list ---------- */
+const PAES = (() => {
+  const g = {};
+  D.index.forEach((r) => {
+    const k = r.portfolio_name || '';
+    const x = (g[k] = g[k] || { name: k, services: {}, programs: 0, linked: 0, usd: 0, last: '' });
+    x.services[r.service_name] = (x.services[r.service_name] || 0) + 1;
+    x.programs += 1;
+    if (isT(r.has_contract_link)) { x.linked += 1; x.usd += n(r.primary_obligation_usd) || 0; }
+    if (r.last_action_date && r.last_action_date > x.last) x.last = r.last_action_date;
+  });
+  return Object.values(g).map((x) => ({ ...x, service: Object.entries(x.services).sort((a, b) => b[1] - a[1])[0][0] }))
+    .sort((a, b) => (a.name ? 0 : 1) - (b.name ? 0 : 1) || b.usd - a.usd);
+})();
+function paesBody() {
+  const q = (S.paes.q || '').trim().toLowerCase();
+  const rows = PAES.filter((x) => (!S.paes.service || x.service === S.paes.service) && (!q || x.name.toLowerCase().includes(q)));
+  const named = rows.filter((x) => x.name);
+  return `<p class="note">${int(named.length)} PAEs and portfolio offices · ${int(named.reduce((a, x) => a + x.programs, 0))} programs</p>
+${rows.length ? table([{ t: 'PAE' }, { t: 'Service' }, { t: 'Programs', n: 1 }, { t: 'With contracts', n: 1 }, { t: 'Linked obligations', n: 1 }, { t: 'Last action' }],
+    rows.map((x) => tr([
+      !x.name ? '<span class="sub">No PAE on our list</span>' : x.name === PAE_NAME ? `<a href="#pae">${esc(x.name)}</a>` : `<span class="nolink" title="This mockup has a PAE page for ${esc(PAE_NAME)} only">${esc(x.name)}</span>`,
+      esc(x.service),
+      { v: x.name ? `<a href="#index?pae=${encodeURIComponent(x.name)}">${int(x.programs)}</a>` : int(x.programs), n: 1 },
+      { v: int(x.linked), n: 1 },
+      { v: x.linked ? money(x.usd) : 'None linked', n: 1, cls: x.linked ? '' : 'muted' },
+      { v: monthYear(x.last || null), cls: 'nw' },
+    ], x.name === PAE_NAME ? 'sel' : ''))) : empty('No PAEs match.')}`;
+}
+function paesView() {
+  const services = [...new Set(PAES.map((x) => x.service))].sort();
+  return card({
+    title: 'PAEs',
+    sub: 'Sorted by linked obligations. Totals cover the programs on our list.',
+    body: `<div class="idx-filters">
+<input type="search" id="paes-q" placeholder="Search PAEs" value="${esc(S.paes.q)}" aria-label="Search PAEs">
+<select id="paes-service" aria-label="Service"><option value="">All services</option>${services.map((s) => `<option${s === S.paes.service ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>
+</div>
+<div id="paes-body">${paesBody()}</div>`,
+    spec: [
+      ['Rows', 'dmn_program_v2 grouped by portfolio_name: count, count where has_contract_link, SUM(primary_obligation_usd) over linked programs (lifetime), MAX(last_action_date); service = the most common service_name'],
+      ['PAE link', 'Opens the PAE page, /main/programs/portfolio/{portfolio slug}'],
+      ['Programs link', 'Opens the Programs list filtered to that PAE'],
+      ['Route', '/main/programs/portfolio; the third option on the Programs switch'],
+      ['Later', 'Key rows on rel_program_org.portfolio_org_hg_id once the organization registry lands (HSP-2606)'],
+    ],
+  });
+}
+
 /* ---------- programs index ---------- */
 function indexRows() {
   const f = S.idx, q = f.q.trim().toLowerCase();
@@ -1356,7 +1405,7 @@ function indexBody() {
   const rows = indexRows(), shown = S.idx.all ? rows : rows.slice(0, 60);
   return `${S.idx.pae === PAE_NAME ? `<p class="note"><a href="#pae">Open the ${esc(PAE_NAME)} page ›</a></p>` : ''}<p class="note">Showing ${int(shown.length)} of ${int(rows.length)} matching · ${int(D.index.length)} programs of record</p>
 ${rows.length ? table([{ t: 'Program' }, { t: 'Service' }, { t: 'PAE' }, { t: 'Program office' }, { t: 'Linked awards', n: 1 }, { t: 'Linked obligations', n: 1 }, { t: 'Last action' }],
-    shown.map((r) => tr([`${r.program_slug === P.program_slug ? `<a href="#overview">${esc(r.program_acronyms || r.program_name)}</a>` : `<span class="nolink" title="This mockup has a page for PAC-3 MSE only">${esc(r.program_acronyms || r.program_name)}</span>`}${r.program_acronyms && r.program_acronyms !== r.program_name ? `<div class="sub">${esc(r.program_name)}</div>` : ''}`, esc(r.service_name), esc(r.portfolio_name || '–'), esc(r.program_office_name || '–'), { v: isT(r.has_contract_link) ? int(r.primary_award_count) : '–', n: 1 }, { v: isT(r.has_contract_link) ? money(r.primary_obligation_usd) : 'None linked', n: 1, cls: isT(r.has_contract_link) ? '' : 'muted' }, { v: monthYear(r.last_action_date), cls: 'nw' }], r.program_slug === P.program_slug ? 'sel' : ''))) : empty('No programs match these filters.')}
+    shown.map((r) => tr([`${r.program_slug === P.program_slug ? `<a href="#overview">${esc(r.program_acronyms || r.program_name)}</a>` : `<span class="nolink" title="This mockup has a page for PAC-3 MSE only">${esc(r.program_acronyms || r.program_name)}</span>`}${r.program_acronyms && r.program_acronyms !== r.program_name ? `<div class="sub">${esc(r.program_name)}</div>` : ''}`, esc(r.service_name), !r.portfolio_name ? '–' : r.portfolio_name === PAE_NAME ? `<a href="#pae">${esc(r.portfolio_name)}</a>` : `<span class="nolink" title="This mockup has a PAE page for ${esc(PAE_NAME)} only">${esc(r.portfolio_name)}</span>`, esc(r.program_office_name || '–'), { v: isT(r.has_contract_link) ? int(r.primary_award_count) : '–', n: 1 }, { v: isT(r.has_contract_link) ? money(r.primary_obligation_usd) : 'None linked', n: 1, cls: isT(r.has_contract_link) ? '' : 'muted' }, { v: monthYear(r.last_action_date), cls: 'nw' }], r.program_slug === P.program_slug ? 'sel' : ''))) : empty('No programs match these filters.')}
 ${!S.idx.all && rows.length > shown.length ? `<div><button type="button" class="btn btn-secondary" data-act="idx-all">Show all ${int(rows.length)}</button></div>` : ''}`;
 }
 function indexView() {
@@ -1376,6 +1425,7 @@ function indexView() {
       ['Rows', 'dmn_program_v2: program_slug, program_name, program_acronyms, service_name, portfolio_name, program_office_name, primary_award_count, primary_obligation_usd (stock, all years), has_contract_link, last_action_date'],
       ['Filters', 'service_name, portfolio_name, has_contract_link; search across name, acronyms, office and PAE'],
       ['Row link', '/main/programs/record/{program_slug}'],
+      ['PAE link', 'portfolio_name opens the PAE page, /main/programs/portfolio/{portfolio slug}'],
       ['From a program page', 'The service link and the PAE chip open this index with that filter set'],
     ],
   });
@@ -1423,6 +1473,8 @@ function specDoc() {
   const t3 = (rows) => table([{ t: 'Table' }, { t: 'What the page uses it for' }], rows.map(([a, b]) => tr([code(a), esc(b)])));
   const routes = [
     ['Programs of record (this index)', '/main/programs/record'],
+    ['PAEs list', '/main/programs/portfolio'],
+    ['PAE page', '/main/programs/portfolio/{portfolio slug}'],
     ['Program page (this page)', '/main/programs/record/{program_slug}'],
     ['Budget line page (existing)', '/main/programs/{line_type}/{line_number}'],
     ['Congressional marks page (existing)', '/main/congressional-marks/{marks program id}?fy='],
@@ -1509,6 +1561,10 @@ function render() {
     ph.innerHTML = indexHeader();
     tabsWrap.hidden = true;
     view.innerHTML = indexView();
+  } else if (r === 'paes') {
+    ph.innerHTML = indexHeader('paes');
+    tabsWrap.hidden = true;
+    view.innerHTML = paesView();
   } else if (r === 'pae') {
     ph.innerHTML = paeHeader();
     tabsWrap.hidden = true;
@@ -1575,9 +1631,10 @@ document.addEventListener('change', (e) => {
   if (id === 'fy') { S.fy = +e.target.value; S.walkFy = null; render(); }
   else if (id === 'idx-service') { S.idx.service = e.target.value; S.idx.pae = ''; S.idx.all = false; view.innerHTML = indexView(); }
   else if (id === 'idx-pae') { S.idx.pae = e.target.value; S.idx.all = false; document.getElementById('idx-body').innerHTML = indexBody(); }
+  else if (id === 'paes-service') { S.paes.service = e.target.value; document.getElementById('paes-body').innerHTML = paesBody(); }
   else if (id === 'idx-linked') { S.idx.linked = e.target.checked; S.idx.all = false; document.getElementById('idx-body').innerHTML = indexBody(); }
 });
-document.addEventListener('input', (e) => { if (e.target.id === 'idx-q') { S.idx.q = e.target.value; S.idx.all = false; document.getElementById('idx-body').innerHTML = indexBody(); } });
+document.addEventListener('input', (e) => { if (e.target.id === 'paes-q') { S.paes.q = e.target.value; document.getElementById('paes-body').innerHTML = paesBody(); return; } if (e.target.id === 'idx-q') { S.idx.q = e.target.value; S.idx.all = false; document.getElementById('idx-body').innerHTML = indexBody(); } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.ask) { S.ask = false; render(); } });
 (function init() {
   const qs = new URLSearchParams(location.search);
