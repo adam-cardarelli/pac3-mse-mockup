@@ -470,6 +470,7 @@ const svcOf = (l) => String(l.account_title || '').split(', ').pop();
 const OWN = D.budget_links.filter((l) => isT(l.use_line_dollars)).sort((a, b) => svcOf(a).localeCompare(svcOf(b)));
 const RELATED = D.budget_links.filter((l) => !isT(l.use_line_dollars));
 const lineName = (l) => `${l.line_title}, ${svcOf(l)}`;
+const docBadge = (l) => (+l.link_document_fy_max < S.fy ? ` <span class="tag t-gray">Not in ${FY4(S.fy)} documents</span>` : '');
 const lineHref = (l) => `/main/programs/${encodeURIComponent(l.line_type)}/${encodeURIComponent(l.line_number)}`;
 const bRow = (l, y, stage) => D.budget_series.find((r) => r.budget_line_key === l.budget_line_key && +r.fiscal_year === y && (stage ? r.stage === stage : isT(r.is_latest_stage)));
 function bYear(y) {
@@ -486,7 +487,10 @@ const PLANNED_LOT = D.lots.filter((r) => isT(r.is_award_planned)).sort((a, b) =>
 const PRIME = D.awardees.find((a) => isT(a.is_prime)) || D.awardees[0];
 const W5 = range(2022, 2026);
 const OBL5 = sum(D.fy.filter((r) => W5.includes(+r.fiscal_year)), 'obligation_usd');
-const PRIME_SHARE = n(PRIME.fy22_26_usd) / OBL5;
+const GROSS5 = sum(D.fy.filter((r) => W5.includes(+r.fiscal_year)), (r) => n(r.obligation_usd) - (n(r.deobligation_usd) || 0));
+const HAS_GROSS = D.awardees.length > 0 && D.awardees[0].gross_22_26_usd !== undefined;
+const coShare = (a) => (HAS_GROSS ? n(a.gross_22_26_usd) / GROSS5 : n(a.fy22_26_usd) / OBL5);
+const PRIME_SHARE = coShare(PRIME);
 const STATS = D.award_stats[0];
 const SUPW = D.supply_windows.find((w) => +w.fiscal_year_from === 2022 && +w.fiscal_year_to === 2026);
 const FY_OPTS = [2027, 2026, 2025, 2024, 2023, 2022];
@@ -555,9 +559,10 @@ function programHeader() {
 ${specNote([
     ['Name and full name', 'dmn_program_v2.program_acronyms, dmn_program_reference.official_full_name'],
     ['Phase pill', 'dmn_program_reference.acquisition_phase (source: acquisition_phase_source_title)'],
-    ['Multiyear pill', 'dmn_program_reference.has_multiyear_primary_award'],
+    ['Multiyear pill', 'dmn_program_reference.has_multiyear_primary_award; hover: multiyear_primary_awards, multiyear_obligation_usd, latest_multiyear_piid (source: multiyear_source)'],
     ['DoD Program No.', 'rel_program_dod_number.program_number where is_own_number'],
     ['Prime', 'agg_program_awardee_parent where is_prime: company_name, ticker'],
+    ['Company shares', 'Gross FY22–26: (obligation_usd − deobligation_usd) of the company over the same for agg_program_fiscal_year'],
     ['Service › PAE › office', 'rel_program_org by org_role (service, portfolio, program_office); dmn_program_v2.program_office_former'],
     ['PAE chip', 'dmn_program_v2 count where portfolio_name matches; opens the PAE page'],
     ['Fiscal year', 'Sets the year of every single-year figure on every tab. Multi-year charts keep their full range and mark the year. Options: years with a budget row in agg_program_budget_series.'],
@@ -566,7 +571,7 @@ ${specNote([
   ], 'HEADER')}
 <div class="ph-row">
 <div class="ph-title">
-<div class="ph-title-line"><h1>${esc(SHORT)}</h1>${REF.acquisition_phase ? `<span class="pill pill-blue">${esc(REF.acquisition_phase)}</span>` : ''}${multiyear ? '<span class="pill pill-gray">Multiyear</span>' : ''}${own ? `<span class="pill pill-gray">DoD Program No. ${esc(own.program_number)}</span>` : ''}</div>
+<div class="ph-title-line"><h1>${esc(SHORT)}</h1>${REF.acquisition_phase ? `<span class="pill pill-blue">${esc(REF.acquisition_phase)}</span>` : ''}${multiyear ? `<span class="pill pill-gray" title="Multiyear flag on ${int(REF.multiyear_primary_awards)} awards, ${money(REF.multiyear_obligation_usd)} all years; latest ${esc(REF.latest_multiyear_piid || '')}">Multiyear</span>` : ''}${own ? `<span class="pill pill-gray">DoD Program No. ${esc(own.program_number)}</span>` : ''}</div>
 <p class="ph-sub">${esc(REF.official_full_name || P.program_name)}${prime}</p>
 <div class="crumb"><a href="#index?service=${encodeURIComponent(P.service_name)}">${esc(P.service_name)}</a><span class="sep">›</span>${pae ? `<a class="pae-chip" href="#pae">${esc(pae.org_name)} <span>${int(PAE.programs)} programs</span></a><span class="sep">›</span>` : ''}<span>${esc(P.program_office_name || '')}</span>${P.program_office_former ? `<span class="sub">· formerly ${esc(P.program_office_former)}</span>` : ''}</div>
 </div>
@@ -651,10 +656,10 @@ function flowOfMoney() {
   return card({
     title: 'Flow of money',
     sub: `${money(OBL5)} obligated · FY22–26 · FY26 to ${dayMonthYear(CONTRACT_ASOF)}`,
-    body: `<div class="flow">${row('WHERE IT CAME FROM', src)}${row('WHERE IT WENT', out)}</div>`,
+    body: `<div class="chips"><span class="chip t-warn">FMS-flagged ${money(fms)} · ${pct(fms / OBL5, 0)} of obligations</span>${other ? `<span class="chip t-warn">Other foreign funds ${money(other)}</span>` : ''}</div><div class="flow">${row('WHERE IT WENT', out)}</div>`,
     spec: [
       ['Total', 'agg_program_fiscal_year.obligation_usd, FY22–26 summed (flow, additive across years)'],
-      ['Where it came from', 'agg_program_fms_fiscal_year.fms_flagged_obligation_usd (FPDS foreign funding A) and non_fms_foreign_obligation_usd (B); the rest is total minus both'],
+      ['FMS chip', 'agg_program_fms_fiscal_year.fms_flagged_obligation_usd FY22–26 (foreign funding A); non_fms_foreign_obligation_usd (B) when above zero. No remainder is shown'],
       ['Where it went', 'agg_program_contract_group.obligation_usd by group_label, FY22–26; one group per award from rel_program_contract_group'],
     ],
   });
@@ -666,7 +671,7 @@ function overview() {
     ['Missiles', 'agg_program_budget_series.line_quantity'],
     ['Mandatory share', 'agg_program_budget_series.line_mandatory_usd over line_total_usd'],
     ['Obligated to contracts', 'agg_program_fiscal_year.obligation_usd, fy_state (ytd = partial year)'],
-    ['Prime share', 'agg_program_awardee_parent where is_prime: FY22–26 obligation_usd over agg_program_fiscal_year FY22–26'],
+    ['Prime share', 'agg_program_awardee_parent where is_prime: FY22–26 gross obligations (obligation_usd − deobligation_usd) over the same in agg_program_fiscal_year'],
   ])}
 ${card({ title: 'Signals', body: `<div class="chips">${sig.map((s) => `<a class="chip ${s.tone}" href="${s.href}">${esc(s.t)}</a>`).join('')}</div>`, spec: [
     ['Next lot award', 'dmn_jbook__procurement_lots where is_award_planned: lot_fiscal_year, award_month'],
@@ -801,8 +806,8 @@ function budget() {
     title: 'Related lines',
     sub: 'Whole-line amounts',
     body: table([{ t: 'Line' }, { t: 'Account' }, { t: FY4(2026), n: 1 }, { t: `${FY4(2027)} request`, n: 1 }, { t: 'In documents' }],
-      RELATED.map((l) => { const a = bRow(l, 2026), b = bRow(l, 2027, 'request'); return tr([`<a href="${lineHref(l)}">${esc(l.line_title)}</a><div class="sub">${esc(l.line_number)}</div>`, esc(l.account_title), { v: a ? `${money(a.line_total_usd)}<div class="sub">${esc(a.stage)}</div>` : '–', n: 1 }, { v: money(b && b.line_total_usd), n: 1 }, `${fy2(l.link_document_fy_min)}–${fy2(l.link_document_fy_max)}`]); })),
-    spec: [['Rows', 'rel_program_budget where not use_line_dollars (link_scope = project_in_wider_line); amounts from agg_program_budget_series.line_total_usd']],
+      RELATED.map((l) => { const a = bRow(l, 2026), b = bRow(l, 2027, 'request'); return tr([`<a href="${lineHref(l)}">${esc(l.line_title)}</a>${docBadge(l)}<div class="sub">${esc(l.line_number)}</div>`, esc(l.account_title), { v: a ? `${money(a.line_total_usd)}<div class="sub">${esc(a.stage)}</div>` : '–', n: 1 }, { v: money(b && b.line_total_usd), n: 1 }, `${fy2(l.link_document_fy_min)}–${fy2(l.link_document_fy_max)}`]); })),
+    spec: [['Rows', 'rel_program_budget where not use_line_dollars (link_scope = project_in_wider_line); amounts from agg_program_budget_series.line_total_usd'], ['Badge', 'Every link is listed; link_document_fy_max before the selected year shows "Not in FY documents"']],
   });
   const jb = (rows, ex) => [...new Set(rows.map((r) => `${r.organization_name} ${r.budget_cycle_label} ${ex} p. ${r.source_page}`))];
   const sources = card({
@@ -871,8 +876,8 @@ function contracts() {
   });
   const primes = card({
     title: 'Prime contractors, FY22–26',
-    body: hbars(D.awardees.map((a) => ({ label: `<a href="/main/company/${encodeURIComponent(a.awardee_rollup_hg_id)}">${esc(nice(a.company_name))}</a>${a.ticker ? ` <span class="sub">${esc(a.ticker)}</span>` : ''}`, title: nice(a.company_name), value: a.fy22_26_usd, val: `${money(a.fy22_26_usd)} · ${share(n(a.fy22_26_usd) / OBL5)}` }))),
-    spec: [['Bars', 'agg_program_awardee_parent, FY22–26 obligation_usd summed, rolled up by company (awardee_rollup_hg_id)'], ['Link', '/main/company/{awardee_rollup_hg_id}']],
+    body: hbars(D.awardees.map((a) => ({ label: `<a href="/main/company/${encodeURIComponent(a.awardee_rollup_hg_id)}">${esc(nice(a.company_name))}</a>${a.ticker ? ` <span class="sub">${esc(a.ticker)}</span>` : ''}`, title: nice(a.company_name), value: a.fy22_26_usd, val: `${money(a.fy22_26_usd)} · ${share(coShare(a))}` }))),
+    spec: [['Bars', 'agg_program_awardee_parent, FY22–26 obligation_usd summed, rolled up by company (awardee_rollup_hg_id)'], ['Share', 'Gross: (obligation_usd − deobligation_usd) over the program\'s gross in agg_program_fiscal_year'], ['Link', '/main/company/{awardee_rollup_hg_id}']],
   });
   return `${note}${kpis(k, [
     ['Contract year', 'The selected fiscal year, or the latest year in agg_program_fiscal_year when the selected year has no contract data yet'],
@@ -960,9 +965,9 @@ function offices() {
   });
   const lines = card({
     title: 'Budget lines',
-    body: table([{ t: 'Line' }, { t: 'Account' }, { t: 'How it is linked' }], D.budget_links.slice().sort((a, b) => (isT(b.use_line_dollars) - isT(a.use_line_dollars)) || a.line_number.localeCompare(b.line_number)).map((l) => tr([`<a href="${lineHref(l)}">${esc(l.line_title)}</a><div class="sub">${esc(l.line_number)}</div>`, esc(l.account_title), isT(l.use_line_dollars) ? 'The program\'s own line' : 'A project inside a wider line'])),
+    body: table([{ t: 'Line' }, { t: 'Account' }, { t: 'How it is linked' }, { t: 'In documents' }], D.budget_links.slice().sort((a, b) => (isT(b.use_line_dollars) - isT(a.use_line_dollars)) || a.line_number.localeCompare(b.line_number)).map((l) => tr([`<a href="${lineHref(l)}">${esc(l.line_title)}</a>${docBadge(l)}<div class="sub">${esc(l.line_number)}</div>`, esc(l.account_title), isT(l.use_line_dollars) ? 'The program\'s own line' : 'A project inside a wider line', `${fy2(l.link_document_fy_min)}–${fy2(l.link_document_fy_max)}`])),
     ),
-    spec: [['Rows', 'rel_program_budget: line_title, line_number, account_title, use_line_dollars, link_scope'], ['Link', '/main/programs/{line_type}/{line_number}']],
+    spec: [['Rows', 'rel_program_budget, every link: line_title, line_number, account_title, use_line_dollars, link_scope, link_document_fy_min, link_document_fy_max'], ['Badge', 'link_document_fy_max before the selected year'], ['Link', '/main/programs/{line_type}/{line_number}']],
   });
   return `${chain}
 <div class="grid2">${officeTable('funding_office', 'Funding offices')}${officeTable('contracting_office', 'Contracting offices')}</div>
@@ -975,7 +980,7 @@ const CM_PROGRAM = (() => {
   const nodes = [], edges = [];
   const add = (n) => nodes.push(n);
   const stripCode = (s) => String(s || '').replace(/^[A-Z0-9]{4}\s+/, '');
-  const fo = D.office_fy.filter((o) => o.office_role === 'funding' && o.office_code).sort((a, b) => n(b.obligation_usd) - n(a.obligation_usd)).slice(0, 3);
+  const fo = D.office_fy.filter((o) => o.office_role === 'funding' && o.office_code && n(o.obligation_usd) > 0).sort((a, b) => n(b.obligation_usd) - n(a.obligation_usd)).slice(0, 3);
   fo.forEach((o, i) => { add({ id: 'fo' + i, cl: 'off', x: 66 + i * 130, y: 56, w: 124, name: o.office_code, sub: `${money(o.obligation_usd)} · ${stripCode(o.office_name)}`, title: o.office_name, href: `/main/offices/${encodeURIComponent(o.office_hg_id)}` }); edges.push(['fo' + i, 'hub', 'money', n(o.obligation_usd)]); });
   const po = ORG.program_office, pae = ORG.portfolio;
   if (po) { add({ id: 'po', cl: 'org', x: 490, y: 56, w: 170, name: po.org_name, sub: P.program_office_former ? `Program office · formerly ${P.program_office_former}` : 'Program office' }); edges.push(['po', 'hub', 'org']); }
@@ -999,6 +1004,7 @@ const CM_PROGRAM = (() => {
   let by = 290;
   OWN.forEach((l) => {
     const v = sum(range(2022, 2026).map((y) => bRow(l, y)).filter(Boolean), 'line_total_usd');
+    if (v <= 0) return;
     add({ id: lineId(l), cl: 'bud', x: 228, y: by, w: 150, name: `${svcOf(l)} MSE line`, sub: `${money(v)} FY22–26`, href: lineHref(l) });
     edges.push([lineId(l), 'hub', 'money', v]);
     by += 80;
@@ -1010,12 +1016,11 @@ const CM_PROGRAM = (() => {
   });
   const fms5 = sum(D.fms_fy.filter((r) => W5.includes(+r.fiscal_year)), 'fms_flagged_obligation_usd');
   const fmsW = D.fms_window.find((w) => +w.since_fiscal_year === 2022);
-  add({ id: 'fms', cl: 'fms', x: 420, y: 580, w: 190, name: 'FMS (flagged)', sub: `${money(fms5)} · ${int(fmsW && fmsW.fms_flagged_award_count)} awards` });
-  edges.push(['fms', 'hub', 'fms', fms5]);
+  if (fms5 > 0) { add({ id: 'fms', cl: 'fms', x: 420, y: 580, w: 190, name: 'FMS (flagged)', sub: `${money(fms5)} · ${int(fmsW && fmsW.fms_flagged_award_count)} awards` }); edges.push(['fms', 'hub', 'fms', fms5]); }
   add({ id: 'hub', cl: 'hub', x: 400, y: 400, r: 64, name: SHORT, sub: `${money(OBL5)} obligated` });
   const G = {};
   D.groups.filter((r) => W5.includes(+r.fiscal_year)).forEach((r) => { (G[r.group_key] = G[r.group_key] || { label: r.group_label, order: +r.group_order, v: 0 }).v += n(r.obligation_usd); });
-  Object.entries(G).sort((a, b) => a[1].order - b[1].order).forEach(([k, g], i) => {
+  Object.entries(G).filter(([, g]) => g.v > 0).sort((a, b) => a[1].order - b[1].order).forEach(([k, g], i) => {
     const big = D.awards.filter((a) => a.group_label === g.label).sort((a, b) => n(b.fy22_26_usd) - n(a.fy22_26_usd))[0];
     add({ id: 'g_' + k, cl: 'ctr', x: 612, y: 250 + i * 75, w: 164, name: g.label, sub: `${big ? big.piid.slice(-7) + ' · ' : ''}${money(g.v)}` });
     edges.push(['hub', 'g_' + k, 'money', g.v]);
@@ -1023,19 +1028,21 @@ const CM_PROGRAM = (() => {
   });
   add({ id: 'prime', cl: 'prime', x: 805, y: 400, w: 132, name: nice(PRIME.company_name).replace(/ Corp(oration)?$/, ''), sub: `${PRIME.ticker || ''} · ${share(PRIME_SHARE)} of $`, href: `/main/company/${encodeURIComponent(PRIME.awardee_rollup_hg_id)}` });
   if (co) edges.push(['co', 'prime', 'org']);
-  const sups = D.suppliers.slice().sort((a, b) => +a.rank_in_window - +b.rank_in_window).slice(0, 6);
+  const sups = D.suppliers.filter((s) => n(s.subaward_usd) > 0).sort((a, b) => +a.rank_in_window - +b.rank_in_window).slice(0, 6);
   sups.forEach((s, i) => {
     add({ id: 's' + i, cl: 'sup', x: 1004, y: 190 + i * 60, w: 176, name: nice(s.supplier_name).replace(/,? (Inc|LLC|Inc\.|Co\., Ltd\.|Company, the)$/i, ''), sub: `${isT(s.is_foreign) ? s.country_name : s.ticker || 'Private'} · ${money(s.subaward_usd)}`, title: s.supplier_name, href: s.supplier_hg_id ? `/main/company/${encodeURIComponent(s.supplier_hg_id)}` : '' });
     edges.push(['prime', 's' + i, 'sub', n(s.subaward_usd)]);
   });
   const restUsd = n(SUPW.subaward_usd) - sum(sups, 'subaward_usd');
-  add({ id: 'more', cl: 'sup', x: 1004, y: 190 + 6 * 60, w: 176, name: `${int(n(SUPW.supplier_count) - sups.length)} more suppliers`, sub: money(restUsd) });
-  edges.push(['prime', 'more', 'sub', restUsd]);
+  if (restUsd > 0) { add({ id: 'more', cl: 'sup', x: 1004, y: 190 + 6 * 60, w: 176, name: `${int(n(SUPW.supplier_count) - sups.length)} more suppliers`, sub: money(restUsd) }); edges.push(['prime', 'more', 'sub', restUsd]); }
 
   const W = 1094, H = 620, NH = 44;
   const VERT = { off: 1, org: 1, fms: 1, ctro: 1 };
   const ES = { money: ['#5E82BF', 'none'], fms: ['#EE9F4F', 'none'], sub: ['#33B5A5', 'none'], up: ['#2E9E6A', 'none'], down: ['#D1495B', 'none'], org: ['#94A3B8', '5 4'], rel: ['#94A3B8', '5 4'] };
   const byId = Object.fromEntries(nodes.map((x) => [x.id, x]));
+  const live = edges.filter((e) => byId[e[0]] && byId[e[1]] && (e[3] === undefined || e[3] > 0));
+  edges.length = 0;
+  live.forEach((e) => edges.push(e));
   const half = (x) => (x.r ? [x.r, x.r] : [x.w / 2, NH / 2]);
   const r1 = (v) => Math.round(v * 10) / 10;
   const maxV = Math.max(...edges.map((e) => e[3] || 0));
@@ -1101,6 +1108,7 @@ function connections() {
       ['Group to prime', 'The group\'s dollars. The prime holds ' + share(PRIME_SHARE) + ' of FY22–26 obligations (agg_program_awardee_parent), so other primes are not drawn'],
       ['Suppliers', 'agg_program_supplier_window FY22–26: top 6 by subaward_usd, the rest summed; opens the company page when matched'],
       ['Hover', 'Highlights a box and its direct links'],
+      ['Empty boxes', 'A box with $0 in the window is not drawn'],
     ],
   });
 }
@@ -1116,6 +1124,8 @@ const paeBudget = (y, pid) => PAE_LINES.filter((r) => +r.fiscal_year === y && (!
 const paeObl = (y, pid) => sum(D.pae_fy.filter((r) => +r.fiscal_year === y && (!pid || r.program_hg_id === pid)), 'obligation_usd');
 const paeObl5 = (pid) => sum(D.pae_fy.filter((r) => W5.includes(+r.fiscal_year) && (!pid || r.program_hg_id === pid)), 'obligation_usd');
 const PAE_OBL5 = paeObl5();
+const PAE_GROSS5 = D.pae_fy.length && D.pae_fy[0].deobligation_usd !== undefined ? sum(D.pae_fy.filter((r) => W5.includes(+r.fiscal_year)), (r) => n(r.obligation_usd) - (n(r.deobligation_usd) || 0)) : null;
+const paeShare = (a) => (PAE_GROSS5 && a.gross_usd !== undefined ? n(a.gross_usd) / PAE_GROSS5 : n(a.usd) / PAE_OBL5);
 const PAE_LINKED = PP.filter((p) => isT(p.has_contract_link));
 const PAE_WITH_BUDGET = new Set(D.pae_budget.map((r) => r.program_hg_id));
 const PROG_COLORS = ['#2F6690', '#5B8DB8', '#2A9D8F', '#D9822B', '#7C3AED', '#E9B872', '#4DB6A9', '#94A3B8'];
@@ -1169,12 +1179,12 @@ function paeView() {
     { label: `Budget, ${FY4(y)}`, value: money(sum(b, 'line_total_usd')), sub: `${int(new Set(b.map((r) => r.budget_line_key)).size)} lines · ${int(new Set(b.map((r) => r.program_hg_id)).size)} programs`, tag: stages.map(cap).join(' and '), tone: stages.includes('request') ? 't-blue' : 't-gray' },
     { label: `Obligated to contracts, ${FY4(cy)}`, value: money(paeObl(cy)), sub: cfyNote(y) || `${int(D.pae_fy.filter((r) => +r.fiscal_year === cy).length)} programs with obligations`, tag: cy === LAST_CFY ? 'Partial year' : '', tone: 't-warn' },
     { label: 'Programs', value: int(PP.length), sub: `${int(PAE_LINKED.length)} with linked contracts · ${int(PAE_WITH_BUDGET.size)} with budget lines` },
-    { label: 'Top prime, FY22–26', value: pct(n(top.usd) / PAE_OBL5, 0), sub: `${esc(nice(top.company_name))} · ${money(top.usd)} on ${int(top.programs)} programs` },
+    { label: 'Top prime, FY22–26', value: pct(paeShare(top), 0), sub: `${esc(nice(top.company_name))} · ${money(top.usd)} on ${int(top.programs)} programs` },
     { label: 'Awards ending in 24 months', value: int(exp.awards), sub: `${money(exp.to_date_usd)} obligated to date · ${int(exp.programs)} programs`, tag: 'Recompete window', tone: 't-blue' },
   ], [
     ['Budget', 'agg_program_budget_series where use_line_dollars and is_latest_stage, one row per budget line and year, over the PAE\'s programs. Proposed: agg_portfolio_budget_appropriation'],
     ['Obligated', 'agg_program_fiscal_year summed over the PAE\'s programs. Proposed: agg_portfolio_fiscal_year'],
-    ['Top prime', 'agg_program_awardee_parent FY22–26 summed by awardee_rollup_hg_id over the PAE\'s programs. Proposed: agg_portfolio_awardee_parent'],
+    ['Top prime', 'agg_program_awardee_parent FY22–26 summed by awardee_rollup_hg_id over the PAE\'s programs; share = gross (obligation_usd − deobligation_usd) over the PAE\'s gross. Proposed: agg_portfolio_awardee_parent'],
     ['Awards ending', 'agg_program_award where is_active and potential_end_date in the next 24 months, over the PAE\'s programs'],
   ]);
 
@@ -1282,13 +1292,13 @@ ${proposed}`;
 const PM = (() => {
   const nodes = [], edges = [];
   const add = (x) => nodes.push(x);
-  const fo = D.pae_offices.filter((o) => o.office_role === 'funding').sort((a, b) => n(b.usd) - n(a.usd)).slice(0, 3);
+  const fo = D.pae_offices.filter((o) => o.office_role === 'funding' && n(o.usd) > 0).sort((a, b) => n(b.usd) - n(a.usd)).slice(0, 3);
   fo.forEach((o, i) => { add({ id: 'pf' + i, cl: 'off', x: 66 + i * 130, y: 56, w: 124, name: o.office_code, sub: `${money(o.usd)} · ${String(o.office_name).replace(/^[A-Z0-9]{4}\s+/, '')}`, title: o.office_name, href: `/main/offices/${encodeURIComponent(o.office_hg_id)}` }); edges.push(['pf' + i, 'hub', 'money', n(o.usd)]); });
   const co = D.pae_offices.filter((o) => o.office_role === 'contracting').sort((a, b) => n(b.usd) - n(a.usd))[0];
   if (co) { add({ id: 'pco', cl: 'ctro', x: 500, y: 56, w: 170, name: `${co.office_code} ${String(co.office_name).replace(/^[A-Z0-9]{4}\s+/, '')}`, sub: `Signed ${pct(n(co.usd) / PAE_OBL5, 0)} of FY22–26 $`, href: `/main/offices/${encodeURIComponent(co.office_hg_id)}` }); edges.push(['pco', 'hub', 'org']); }
   const app = {};
   PAE_LINES.filter((r) => W5.includes(+r.fiscal_year)).forEach((r) => { const a = appOf(r.account_title); app[a] = (app[a] || 0) + (n(r.line_total_usd) || 0); });
-  Object.entries(app).sort((a, b) => b[1] - a[1]).forEach(([a, v], i) => { add({ id: 'ap' + i, cl: 'bud', x: 110, y: 300 + i * 80, w: 150, name: a, sub: `${money(v)} FY22–26 budget` }); edges.push(['ap' + i, 'hub', 'money', v]); });
+  Object.entries(app).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).forEach(([a, v], i) => { add({ id: 'ap' + i, cl: 'bud', x: 110, y: 300 + i * 80, w: 150, name: a, sub: `${money(v)} FY22–26 budget` }); edges.push(['ap' + i, 'hub', 'money', v]); });
   add({ id: 'hub', cl: 'hub', x: 380, y: 360, r: 66, name: PAE_NAME, sub: `${money(PAE_OBL5)} obligated` });
   const tops = PAE_TOP.slice(0, 7);
   tops.forEach((x, i) => { add({ id: 'pp' + i, cl: 'ctr', x: 640, y: 150 + i * 60, w: 170, name: ppName(x.p), sub: money(x.v), href: x.p.program_slug === P.program_slug ? '#overview' : '' }); edges.push(['hub', 'pp' + i, 'money', x.v]); });
@@ -1296,7 +1306,8 @@ const PM = (() => {
   if (rest.length) { add({ id: 'ppm', cl: 'ctr', x: 640, y: 150 + tops.length * 60, w: 170, name: `${rest.length} more programs`, sub: money(rest.reduce((a, x) => a + x.v, 0)) }); edges.push(['hub', 'ppm', 'money', rest.reduce((a, x) => a + x.v, 0)]); }
   const primeIds = D.pae_awardees.slice(0, 5).map((a) => a.awardee_rollup_hg_id);
   D.pae_awardees.slice(0, 5).forEach((a, i) => add({ id: 'pr' + i, cl: 'prime', x: 950, y: 200 + i * 72, w: 170, name: nice(a.company_name).replace(/ (Corp|Corporation|Inc|Inc\.)$/i, ''), sub: `${a.ticker || 'Private'} · ${money(a.usd)}`, href: `/main/company/${encodeURIComponent(a.awardee_rollup_hg_id)}` }));
-  add({ id: 'pro', cl: 'prime', x: 950, y: 200 + 5 * 72, w: 170, name: 'Other primes', sub: money(PAE_OBL5 - sum(D.pae_awardees.slice(0, 5), 'usd')) });
+  const otherPrimes = PAE_OBL5 - sum(D.pae_awardees.slice(0, 5), 'usd');
+  if (otherPrimes > 0) add({ id: 'pro', cl: 'prime', x: 950, y: 200 + 5 * 72, w: 170, name: 'Other primes', sub: money(otherPrimes) });
   const progNode = (pid) => { const i = tops.findIndex((x) => x.p.hg_id === pid); return i >= 0 ? 'pp' + i : rest.length ? 'ppm' : null; };
   const agg = {};
   D.pae_prog_awardee.forEach((r) => { const pn = progNode(r.program_hg_id); if (!pn || n(r.usd) <= 0) return; const j = primeIds.indexOf(r.awardee_rollup_hg_id); const tn = j >= 0 ? 'pr' + j : 'pro'; agg[pn + '>' + tn] = (agg[pn + '>' + tn] || 0) + n(r.usd); });
@@ -1305,6 +1316,9 @@ const PM = (() => {
   const VERT = { off: 1, ctro: 1 };
   const ES = { money: ['#5E82BF', 'none'], sub: ['#33B5A5', 'none'], org: ['#94A3B8', '5 4'] };
   const byId = Object.fromEntries(nodes.map((x) => [x.id, x]));
+  const live = edges.filter((e) => byId[e[0]] && byId[e[1]] && (e[3] === undefined || e[3] > 0));
+  edges.length = 0;
+  live.forEach((e) => edges.push(e));
   const half = (x) => (x.r ? [x.r, x.r] : [x.w / 2, NH / 2]);
   const r1 = (v) => Math.round(v * 10) / 10;
   const maxV = Math.max(...edges.map((e) => e[3] || 0));
@@ -1342,6 +1356,7 @@ function paeMap() {
       ['Budget', 'agg_program_budget_series own lines, latest stage, FY22–26, by appropriation'],
       ['Programs', 'agg_program_fiscal_year FY22–26: top 7, the rest summed'],
       ['Program to prime', 'agg_program_awardee_parent FY22–26: each program\'s top 2 awardees; primes outside the PAE\'s top 5 go to Other primes'],
+      ['Empty boxes', 'A box with $0 in the window is not drawn'],
     ],
   });
 }
@@ -1484,7 +1499,7 @@ function specDoc() {
   ];
   const states = [['normal', 'Normal'], ['loading', 'Loading'], ['error', 'Error'], ['nolinks', 'No linked contracts']];
   return `<div class="spec-doc">
-${card({ title: 'How this page reads data', body: `<p>Everything on the page comes from programs-of-record tables keyed on <code>dmn_program_v2.hg_id</code> (<code>program_hg_id</code> elsewhere). Domain tables hold who and what and the links between them. Analytics tables hold rollups by year or by a run of years. The page adds nothing that is not in a row: no hand-written text, no derived dollar figure except the one named under Flow of money. Hasura tracks these tables (hasura-config, HSP-2556 program page tables, parts 1 and 2).</p>
+${card({ title: 'How this page reads data', body: `<p>Everything on the page comes from programs-of-record tables keyed on <code>dmn_program_v2.hg_id</code> (<code>program_hg_id</code> elsewhere). Domain tables hold who and what and the links between them. Analytics tables hold rollups by year or by a run of years. The page adds nothing that is not in a row: no hand-written text and no derived dollar figures. Hasura tracks these tables (hasura-config, HSP-2556 program page tables, parts 1 and 2).</p>
 <h3>Domain</h3>${t3(dom)}<h3>Analytics</h3>${t3(ana)}<h3>Serving (shared with the congressional marks pages)</h3>${t3(srv)}` })}
 ${card({ title: 'PAE page', body: `<p>The PAE page (open it from the PAE chip) adds up the program tables over the programs in <code>rel_program_org</code> where <code>org_role = portfolio</code>. No PAE-level table exists yet; the page's Spec view lists the five proposed <code>agg_portfolio_*</code> tables.</p>` })}
 ${card({ title: 'Two program tables', body: `<p><code>dmn_program</code> is a different table: budget-title families, ${int(2537)} rows, one per family of budget lines. It feeds today's Programs page (one row per budget line) and the congressional marks pages, through <code>rel_program_budget_line</code>, <code>agg_program_profile</code>, the analytics <code>rel_program_award</code>, <code>srv_program_list</code> and <code>srv_program_index</code>.</p>
@@ -1496,9 +1511,11 @@ ${card({ title: 'Page rules', body: `<ul>
 <li><b>Program vs line dollars.</b> Only lines with <code>rel_program_budget.use_line_dollars</code> count toward the program. Lines where the program is one project inside a wider line are listed as related, with the whole line's amount.</li>
 <li><b>Flows and stocks.</b> Yearly obligations (<code>obligation_usd</code> by fiscal year) add up across years. <code>obligation_to_date_usd</code> and <code>primary_obligation_usd</code> are lifetime totals and are never added to anything.</li>
 <li><b>Partial years.</b> FY26 obligations are to date (<code>agg_program_fiscal_year.fy_state = ytd</code>, data through ${dayMonthYear(CONTRACT_ASOF)}). Subaward reports run through ${dayMonthYear(SUB_ASOF)}. Both dates are printed where the figures appear.</li>
-<li><b>Shares of a net total.</b> Obligations are net of de-obligations, so a company's share can pass 100% when others net negative. FY22–26: the other awardees net to ${money(OBL5 - n(PRIME.fy22_26_usd))}, and the prime shows as ${share(PRIME_SHARE)}.</li>
+<li><b>One base for shares.</b> Office, PSC, NAICS and contract-group shares divide by the program's linked obligations (<code>share_of_linked_obligations</code>, <code>share_of_program_usd</code>). Company share chips use gross obligations (<code>obligation_usd − deobligation_usd</code>), so they stay at or under 100%.${HAS_GROSS ? '' : ' This build still shows the net share; the next data pull switches it.'}</li>
+<li><b>Measured figures only.</b> No remainders, such as total minus FMS. A box or chip with $0 in its window is not shown.</li>
+<li><b>Budget lines.</b> Every linked line is listed. A line whose documents end before the selected year carries a "Not in FY documents" badge (<code>rel_program_budget.link_document_fy_max</code>).</li>
 <li><b>No value is not zero.</b> A missing figure shows a dash. A program with no linked contracts says so and shows no $0.</li>
-<li><b>Text from sources</b> (award scopes, supplier parts, mark descriptions) is shown shortened and in sentence case; the full text is in the row.</li>
+<li><b>Labels come from rules</b> over the record's own text (award scopes, supplier parts, mark descriptions), not a language model. They are shown in sentence case with a length cap; the full text is in the row.</li>
 </ul>` })}
 ${card({ title: 'Links to other pages', body: t3(routes).replace('<th class="">Table</th>', '<th class="">Page</th>').replace('<th class="">What the page uses it for</th>', '<th class="">Route</th>') })}
 ${card({ title: 'States', body: `<p>Preview how the page looks while loading, after an error, and for a program with no linked contracts.</p><div class="seg" role="group" aria-label="Page state">${states.map(([k, l]) => `<button type="button" data-act="state" data-state="${k}" aria-pressed="${S.pageState === k}">${l}</button>`).join('')}</div>
@@ -1506,6 +1523,7 @@ ${card({ title: 'States', body: `<p>Preview how the page looks while loading, af
 ${card({ title: 'Data issues found building this page', body: `<ul>
 <li>FY25 and FY26 marks on the Army MSE line include items that belong elsewhere: "Stryker Upgrade" (+$262.0M, FY25) and "Patriot Mods: AMMPS/DEX" (+$173.6M, FY26). They come from <code>srv_marks_line_mark</code> as matched.</li>
 <li><code>rel_program_award_label.scope_label</code> and <code>rel_program_supplier_label.component_label</code> hold raw description text, in capitals, not short labels.</li>
+<li>The multiyear flag (<code>usaspending.multi_year_contract_code</code>) is not set on the FY24–26 production award W31P4Q24C0022 or on W31P4Q20C0023, though the Army calls 24C0022 a multiyear contract. The pill rests on ${int(REF.multiyear_primary_awards)} smaller awards (${money(REF.multiyear_obligation_usd)}).</li>
 <li>All 13 rows of <code>rel_program_page_text</code> for this program are on hold (<code>is_displayable = false</code>), so the page shows no written text.</li>
 <li>The Navy line has no enacted FY26 figure in <code>agg_program_budget_series</code>; FY26 shows its $47.0M request.</li>
 <li>${int(STATS.awards)} awards are linked to the program back to ${String(P.first_action_date).slice(0, 4)}, so lifetime figures cover PAC-3 contracts from before MSE.</li>
